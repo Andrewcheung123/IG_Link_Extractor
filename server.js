@@ -122,12 +122,21 @@ async function readPublic(code) {
 }
 
 // The phone's Share button gives instagram.com/share/<id> links, which redirect to the real /reel/ or /p/ address.
-const isShareLink = (link) => /^https?:\/\/(?:www\.)?instagram\.com\/share\/(?:\w+\/)?[\w-]+\/?(?:[?#].*)?$/.test(String(link).trim());
+const sharePath = (link) => { const m = /^https?:\/\/(?:www\.)?instagram\.com(\/share\/(?:\w+\/)?[\w-]+)\/?(?:[?#].*)?$/.exec(String(link).trim()); return m && m[1]; };
+const isShareLink = (link) => !!sharePath(link);
 async function resolveShare(link) {
+  const p = sharePath(link); // only [\w/-], so it is safe to place in the script below
+  // The signed-in tab first: Instagram rate-limits anonymous share lookups and sends them to its login page.
+  try {
+    const url = await evalInInstagramTab(`fetch(${JSON.stringify(p)}).then((r) => r.url)`);
+    if (shortcodeOf(url)) return url;
+  } catch {}
   // Browser user agents get a page instead of the redirect.
-  const r = await fetch(String(link).trim(), { redirect: 'manual', headers: { 'User-Agent': 'facebookexternalhit/1.1' }, signal: AbortSignal.timeout(15000) })
+  const r = await fetch(`https://www.instagram.com${p}`, { redirect: 'manual', headers: { 'User-Agent': 'facebookexternalhit/1.1' }, signal: AbortSignal.timeout(15000) })
     .catch(() => { throw new Error('Could not open the Instagram share link (offline?).'); });
-  return r.headers.get('location') || '';
+  const url = r.headers.get('location') || '';
+  if (!shortcodeOf(url)) throw new Error('Instagram did not say which post this share link is. Open the sign-in browser and sign in, then send it again.');
+  return url;
 }
 
 async function readPost(link) {
@@ -453,6 +462,9 @@ function selfCheck() {
   assert.equal(shortcodeOf('https://evil.example/p/BsOGulcndj-/'), null);
   assert.ok(isShareLink('https://www.instagram.com/share/_u2gE3dGR') && isShareLink('https://instagram.com/share/reel/BAae2EjQCe/?x=1'));
   assert.ok(!isShareLink('https://evil.example/share/_u2gE3dGR') && !isShareLink('https://www.instagram.com/reel/Cabc_123/'));
+  assert.equal(sharePath('https://www.instagram.com/share/BATyNI39FL?igsh=x'), '/share/BATyNI39FL');
+  assert.equal(sharePath('https://www.instagram.com/share/a"b'), null);
+  assert.equal(shortcodeOf('https://www.instagram.com/reels/DgSCbZcTyfk/'), 'DgSCbZcTyfk');
   assert.equal(dateOf('BsOGulcndj-').toISOString().slice(0, 10), '2019-01-04');
   const p = parseEmbed('<div class="SocialProof"><a href="#">12 likes</a></div><div class="Caption"><a class="CaptionUsername" href="#">小明</a><br /><br />你好 &amp; hello<br /><a href="#">#標籤</a><div class="CaptionComments">');
   assert.deepEqual([p.username, p.caption, p.likes], ['小明', '你好 & hello\n#標籤', '12']);
